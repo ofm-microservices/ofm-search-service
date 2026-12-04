@@ -25,12 +25,13 @@ import (
 var errEmptyBrokers = errors.New("kafka brokers are empty")
 
 type broker struct {
-	brokers    []string
-	group      string
-	log        logging.Logger
-	deadLetter string
-	mu         sync.Mutex
-	readers    []*kafka.Reader
+	brokers      []string
+	group        string
+	log          logging.Logger
+	deadLetter   string
+	mu           sync.Mutex
+	readers      []*kafka.Reader
+	retryWorkers resilience.KafkaRetryQueueWorkers
 }
 
 // NewBroker constructs the Kafka adapter for canonical service events.
@@ -70,10 +71,8 @@ func (b *broker) Subscribe(ctx context.Context, subject string, handler eventbro
 	if err := b.ensureTopic(ctx, b.deadLetter); err != nil {
 		return err
 	}
-	go func() {
-		_ = (resilience.KafkaRetryQueueConfig{Brokers: b.brokers, Group: b.group, MaxAttempts: resilience.DefaultRetryPolicy.MaxAttempts}).Run(ctx)
-	}()
-	r := kafka.NewReader(kafka.ReaderConfig{
+	b.retryWorkers.Start(ctx, resilience.KafkaRetryQueueConfig{Brokers: b.brokers, Group: b.group, MaxAttempts: resilience.DefaultRetryPolicy.MaxAttempts}, nil)
+	r := kafka.NewReader(kafkaprop.ConsumerReaderConfig(kafka.ReaderConfig{
 		Brokers:     b.brokers,
 		Topic:       subject,
 		GroupID:     b.group,
@@ -82,7 +81,7 @@ func (b *broker) Subscribe(ctx context.Context, subject string, handler eventbro
 		MaxBytes:    10e6,
 		MaxWait:     50 * time.Millisecond,
 		Dialer:      &kafka.Dialer{Timeout: 5 * time.Second, DualStack: true},
-	})
+	}))
 	b.mu.Lock()
 	b.readers = append(b.readers, r)
 	b.mu.Unlock()
@@ -183,7 +182,7 @@ func (b *broker) deadLetterMessage(ctx context.Context, subject string, msg kafk
 // required because a reader may return messages from multiple partitions;
 // committing only the last message leaves the other partitions lagging.
 func (b *broker) SubscribeBatch(ctx context.Context, subject string, handler eventbroker.BatchMessageHandler) error {
-	r := kafka.NewReader(kafka.ReaderConfig{Brokers: b.brokers, Topic: subject, GroupID: b.group, StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 10e6, MaxWait: 50 * time.Millisecond, Dialer: &kafka.Dialer{Timeout: 5 * time.Second, DualStack: true}})
+	r := kafka.NewReader(kafkaprop.ConsumerReaderConfig(kafka.ReaderConfig{Brokers: b.brokers, Topic: subject, GroupID: b.group, StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 10e6, MaxWait: 50 * time.Millisecond, Dialer: &kafka.Dialer{Timeout: 5 * time.Second, DualStack: true}}))
 	b.mu.Lock()
 	b.readers = append(b.readers, r)
 	b.mu.Unlock()
