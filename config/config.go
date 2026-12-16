@@ -13,6 +13,8 @@ type Config struct {
 	Kafka         KafkaConfig
 	Elasticsearch ElasticsearchConfig
 	Metrics       MetricsConfig
+	// Tracing controls OTLP trace export and sampling for search-service.
+	Tracing TracingConfig
 }
 
 // MetricsConfig controls the Prometheus endpoint owned by search-service.
